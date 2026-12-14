@@ -100,10 +100,24 @@ struct HelperLifecycleTests {
         #expect(await facts(h.journal).contains { $0.contains("подключён") })
     }
 
+    @Test("Служба не найдена при наличии файлов: только ручная регистрация")
+    func installWhenServiceNotFound() async {
+        let h = makeHarness(status: .notFound)
+        await h.lifecycle.start()
+        #expect(await h.lifecycle.state == .notInstalled)
+        #expect(h.registrar.registerCount == 0)
+        h.registrar.setStatusAfterRegister(.requiresApproval)
+        await h.lifecycle.install()
+        #expect(h.registrar.registerCount == 1)
+        #expect(await h.lifecycle.state == .awaitingApproval)
+    }
+
     @Test("Не найден в бандле и не установлен без онбординга")
     func notFoundAndNotInstalled() async {
-        let broken = makeHarness(status: .notFound)
+        let broken = makeHarness(status: .missingBundleFiles)
         await broken.lifecycle.start()
+        await broken.lifecycle.install()
+        #expect(broken.registrar.registerCount == 0)
         #expect(await broken.lifecycle.state == .notFound)
 
         let fresh = makeHarness(status: .notRegistered, onboardingCompleted: false)
@@ -371,17 +385,29 @@ struct HelperLifecycleTests {
         #expect(await errors(h.journal).isEmpty)
     }
 
-    @Test("register не прошёл и после повторов: одна ошибка, состояние по фактам")
-    func registerGivesUpAfterRetries() async {
-        let h = makeHarness(status: .notRegistered)
-        h.registrar.failRegister(times: 10)
+    @Test("Отказ регистрации виден до успешного повтора",
+          arguments: [HelperRegistrationStatus.notRegistered, .notFound])
+    func registerGivesUpAfterRetries(status: HelperRegistrationStatus) async {
+        let h = makeHarness(status: status)
+        h.registrar.failRegister(with: NSError(domain: "SMAppServiceErrorDomain", code: 1,
+                                             userInfo: [NSLocalizedDescriptionKey: "Отказ системы"]))
         let op = Task { await h.lifecycle.install() }
         await step(h, times: 2)
         await op.value
 
-        #expect(await h.lifecycle.state == .notInstalled)
+        await h.lifecycle.refresh()
+        let reason = "Отказ системы (SMAppServiceErrorDomain, код 1)"
+        #expect(await h.lifecycle.state == .registrationFailed(reason))
+        let presentation = HelperPresentation.make(state: await h.lifecycle.state, now: await h.clock.now())
+        #expect(presentation.statusText.contains(reason))
+        #expect(presentation.isButtonEnabled && presentation.action == .install)
         #expect(h.registrar.registerCount == 0)
         #expect(await errors(h.journal).count == 1)
+        #expect(await errors(h.journal).first?.contains(reason) == true)
+
+        h.registrar.failRegister(with: nil)
+        await h.lifecycle.install()
+        #expect(await h.lifecycle.state == .ready(version: "1.0"))
     }
 
     @Test("После снятия регистрация ждёт выгрузки job из launchd и паузы")

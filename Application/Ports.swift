@@ -144,7 +144,9 @@ enum HelperRegistrationStatus: Hashable, Sendable {
     case notRegistered
     case requiresApproval
     case enabled
+    /// Система не нашла службу, но отсутствие файлов не подтверждено.
     case notFound
+    case missingBundleFiles
 }
 
 /// Регистратор привилегированного helper (`SMAppService.daemon` в

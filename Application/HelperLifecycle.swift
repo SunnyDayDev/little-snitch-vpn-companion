@@ -1,3 +1,5 @@
+import Foundation
+
 /// Жизненный цикл привилегированного helper (спека helper-lifecycle):
 /// единственный владелец регистрации демона. Все пути к ней — онбординг,
 /// авто-восстановление, проверка версии, кнопка, вотчдог — проходят через
@@ -20,6 +22,7 @@ enum HelperState: Hashable, Sendable {
     }
 
     case notInstalled
+    case registrationFailed(String)
     case notFound
     case awaitingApproval
     case working(Operation, startedAt: Instant)
@@ -41,7 +44,7 @@ enum HelperState: Hashable, Sendable {
     var isResponsive: Bool {
         switch self {
         case .ready, .stale: true
-        case .notInstalled, .notFound, .awaitingApproval, .working, .silent: false
+        case .notInstalled, .registrationFailed, .notFound, .awaitingApproval, .working, .silent: false
         }
     }
 
@@ -166,6 +169,10 @@ actor HelperLifecycle {
 
     func install() async {
         await runOperation {
+            guard self.registrar.status != .missingBundleFiles else {
+                await self.transition(.notFound)
+                return
+            }
             self.facts.setRemovedByUser(false)
             await self.ladder(.install, registerFirst: true)
         }
@@ -225,12 +232,19 @@ actor HelperLifecycle {
 
     // MARK: - Оценка по фактам
 
-    private func assess() async {
+    private func assess(registrationError: String? = nil) async {
         switch registrar.status {
-        case .notFound:
+        case .missingBundleFiles:
             await transition(.notFound)
-        case .notRegistered:
-            await transition(.notInstalled)
+        case .notFound, .notRegistered:
+            if let registrationError {
+                await transition(.registrationFailed(registrationError))
+            } else if case .registrationFailed = state {
+                // Вотчдог не должен стирать причину отказа до новой попытки.
+                return
+            } else {
+                await transition(.notInstalled)
+            }
         case .requiresApproval:
             await enterAwaitingApproval(.install)
         case .enabled:
@@ -381,8 +395,10 @@ actor HelperLifecycle {
                 + "повтор через \(interval) с"))
             await clock.sleep(seconds: interval)
         }
-        await journalEvent(.error("не удалось зарегистрировать helper: \(Self.describe(lastError))"))
-        await assess()
+        let error = lastError as NSError
+        let reason = "\(error.localizedDescription) (\(error.domain), код \(error.code))"
+        await journalEvent(.error("не удалось зарегистрировать helper: \(reason)"))
+        await assess(registrationError: reason)
         return false
     }
 
@@ -492,7 +508,8 @@ actor HelperLifecycle {
         case .silent:
             await journalEvent(.warning("helper зарегистрирован, но не отвечает — "
                 + "переустановите его вручную"))
-        case .working:
+        case .registrationFailed, .working:
+            // Окончательный отказ уже записан в register().
             break
         }
     }
@@ -500,6 +517,7 @@ actor HelperLifecycle {
     private static func journalKey(_ state: HelperState) -> String {
         switch state {
         case .notInstalled: "notInstalled"
+        case .registrationFailed: "registrationFailed"
         case .notFound: "notFound"
         case .awaitingApproval: "awaitingApproval"
         case .working: "working"
