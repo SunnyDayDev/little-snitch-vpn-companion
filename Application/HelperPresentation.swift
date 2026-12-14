@@ -34,6 +34,10 @@ struct HelperPresentation: Hashable, Sendable {
         case .notInstalled:
             HelperPresentation(buttonTitle: "Установить…", isButtonEnabled: true, action: .install,
                                statusText: "не установлен", tone: .normal, showsApprovalLink: false)
+        case .registrationFailed(let reason):
+            HelperPresentation(buttonTitle: "Установить…", isButtonEnabled: true, action: .install,
+                               statusText: "Ошибка регистрации helper. \(reason)", tone: .danger,
+                               showsApprovalLink: false)
         case .notFound:
             HelperPresentation(buttonTitle: "Установить…", isButtonEnabled: false, action: nil,
                                statusText: "не найден в бандле — сборка повреждена", tone: .danger,

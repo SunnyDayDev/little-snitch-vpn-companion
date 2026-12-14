@@ -134,7 +134,7 @@ struct OnboardingWindow: View {
                 })
         case .ready:
             return DSStepCard.Status(text: presentation.statusText, tone: .ok)
-        case .notFound, .working, .stale, .silent:
+        case .registrationFailed, .notFound, .working, .stale, .silent:
             return DSStepCard.Status(text: presentation.statusText,
                                      tone: presentation.tone.dsTone)
         }
@@ -146,7 +146,7 @@ struct OnboardingWindow: View {
     private var helperStepAction: DSStepCard.Action? {
         let presentation = model.helperPresentation
         switch model.helperState {
-        case .notInstalled:
+        case .notInstalled, .registrationFailed:
             return .button(title: "Установить helper…") { runHelperAction() }
         case .notFound, .working:
             return .button(title: presentation.buttonTitle, isEnabled: false) {}

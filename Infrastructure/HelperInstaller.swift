@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import ServiceManagement
 import os
@@ -16,12 +17,27 @@ struct HelperInstaller: HelperRegistrar {
     /// `register()` статус уже `enabled`, а демон поднимается ещё десятки
     /// секунд (замер 2026-09-09: 30 с).
     var status: HelperRegistrationStatus {
-        switch service.status {
+        guard !Self.missingBundleFiles(in: Bundle.main.bundleURL) else { return .missingBundleFiles }
+        return switch service.status {
         case .notRegistered: .notRegistered
         case .enabled: .enabled
         case .requiresApproval: .requiresApproval
         case .notFound: .notFound
         @unknown default: .notRegistered
+        }
+    }
+
+    /// Отказ в доступе не доказывает, что файл отсутствует. Диагностику
+    /// остальных ошибок оставляем системной регистрации.
+    static func missingBundleFiles(in bundle: URL) -> Bool {
+        let paths = ["Contents/Library/LaunchDaemons/\(plistName)",
+                     "Contents/MacOS/\(HelperConstants.helperExecutableName)"]
+        return paths.contains { path in
+            let url = bundle.appendingPathComponent(path)
+            return url.withUnsafeFileSystemRepresentation { pointer in
+                guard let pointer, access(pointer, F_OK) != 0 else { return false }
+                return errno == ENOENT || errno == ENOTDIR
+            }
         }
     }
 
